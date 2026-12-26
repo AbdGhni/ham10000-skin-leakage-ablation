@@ -1,0 +1,41 @@
+{
+  "note": "Extrait des agrégats de results/analyse.json, produit par src/analyse.py sur les 6 entraînements (2 protocoles x 3 graines). Les .npz de prédictions et le analyse.json complet sont régénérés en relançant le pipeline.",
+  "donnees": {
+    "source": "HAM10000, copie archivée Zenodo 17702692 (CC BY-NC 4.0)",
+    "images": 10015, "lesions": 7470,
+    "lesions_multi_images": 1956, "images_en_exces": 2545, "max_images_par_lesion": 6,
+    "classes": {"nv": 6705, "mel": 1113, "bkl": 1099, "bcc": 514, "akiec": 327, "vasc": 142, "df": 115},
+    "dx_type": {"histo": 5340, "follow_up": 3704, "consensus": 902, "confocal": 69},
+    "test_split_image": 2003, "test_contamine": 713, "taux_contamination": 0.356,
+    "contamination_par_classe_pct": {"akiec": 47.7, "bcc": 51.5, "bkl": 44.6, "df": 47.8, "mel": 60.1, "nv": 27.7, "vasc": 50.0}
+  },
+  "protocole": {
+    "modele": "EfficientNet-B0 (timm, pre-entraine ImageNet)", "resolution": 224,
+    "epoques": 12, "selection": "aucune (nombre d'epoques fige d'avance)",
+    "graines": [0, 1, 2], "desequilibre": "ponderation de la perte"
+  },
+  "split_image": {
+    "test_rapporte":           {"n": 2003, "ba": [0.8079, 0.0065], "auroc": [0.9580, 0.0015], "ece": [0.2255, 0.0095]},
+    "test_contamine":          {"n": 713,  "ba": [0.8296, 0.0158], "auroc": [0.9651, 0.0011], "ece": [0.1265, 0.0099]},
+    "test_propre":             {"n": 1290, "ba": [0.7720, 0.0006], "auroc": [0.9463, 0.0028], "ece": [0.2854, 0.0126]},
+    "test_contamine_apparie":  {"n": 713,  "ba": [0.8397, 0.0147], "auroc": [0.9697, 0.0007], "ece": [0.1228, 0.0087]},
+    "difference_contamine_moins_propre": {
+      "ba_brute": [0.0576, 0.0154], "ba_appariee": [0.0677, 0.0143], "auroc_brute": [0.0188, 0.0030],
+      "ic95_bootstrap_brute_par_graine":   [[-0.0130, 0.1184], [0.0138, 0.1336], [-0.0141, 0.1095]],
+      "ic95_bootstrap_appariee_par_graine": [[-0.0029, 0.1244], [0.0251, 0.1368], [-0.0028, 0.1161]]
+    },
+    "difference_rappel_par_classe": {"akiec": 0.104, "bcc": 0.093, "bkl": 0.157, "df": 0.278, "mel": 0.093, "nv": -0.250, "vasc": -0.071},
+    "diagnostic_appariement": {"masse_strate_propre_non_couverte": 0.5705, "cellules_a_poids_nul": 0, "poids_max_sur_moyen": 15.44},
+    "melanome_au_seuil_de_validation": {
+      "seuil": 0.2348,
+      "contamine": {"specificite": 0.8031, "rappel": 0.8433},
+      "propre":    {"specificite": 0.9259, "rappel": 0.7753}
+    },
+    "classes_communes": ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"],
+    "classes_exclues_du_contraste": []
+  },
+  "split_lesion": {
+    "test_rapporte": {"ba": [0.6980, 0.0139], "auroc": [0.9140, 0.0105], "ece": [0.1883, 0.0050]}
+  },
+  "format": "[moyenne, ecart-type] sur 3 graines"
+}
