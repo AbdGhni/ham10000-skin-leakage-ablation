@@ -49,7 +49,7 @@ class Lesions(Dataset):
         self.tf = transforms.Compose(
             [transforms.RandomResizedCrop(224, scale=(0.7, 1.0), ratio=(0.9, 1.1)),
              transforms.RandomHorizontalFlip(), transforms.RandomVerticalFlip(),
-             transforms.ColorJitter(brightness=0.10, contrast=0.10, saturation=0.10, hue=0.02),
+             transforms.ColorJitter(brightness=0.10, contrast=0.10),
              transforms.ToTensor(), transforms.Normalize(MEAN, STD)]
             if train else
             [transforms.Resize(224), transforms.CenterCrop(224),
@@ -76,6 +76,7 @@ def predict(model, loader, device):
 
 def main(a):
     seed_all(a.seed)
+    torch.backends.cudnn.benchmark = True   # tailles d'entree fixes
     device = "cuda" if torch.cuda.is_available() else "cpu"
     df = pd.read_csv(os.path.join(a.root, "index.csv"))
     col = "split_" + a.split
@@ -87,8 +88,11 @@ def main(a):
     img_dir = os.path.join(a.root, "images")
     mk = lambda rows, train: DataLoader(
         Lesions(rows, img_dir, train), batch_size=a.batch, shuffle=train, drop_last=train,
-        num_workers=a.workers, pin_memory=True, persistent_workers=a.workers > 0)
+        num_workers=a.workers, pin_memory=True,
+        persistent_workers=train and a.workers > 0,
+        prefetch_factor=4 if a.workers else None)
     ltr, lva, lte = mk(tr, True), mk(va, False), mk(te, False)
+    assert len(ltr) > 0, "lot trop grand pour la taille d'entrainement"
 
     ytr = np.array([CLASSES.index(d) for d in tr.dx])
     freq = np.bincount(ytr, minlength=len(CLASSES)).astype(float)
@@ -105,6 +109,7 @@ def main(a):
     scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda")
 
     history, t0 = [], time.time()
+    pv, yv = np.zeros((0, len(CLASSES)), dtype=np.float32), np.zeros(0, dtype=np.int64)
     for ep in range(a.epochs):
         model.train()
         tot = 0.0
@@ -115,15 +120,18 @@ def main(a):
             with torch.autocast("cuda", enabled=device == "cuda"):
                 loss = crit(model(x), y)
             scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); sched.step()
-            tot += float(loss) * len(y)
-        pv, yv = predict(model, lva, device)
-        history.append({"epoque": ep + 1,
-                        "perte": round(tot / max(len(ltr.dataset), 1), 4),
-                        "val_exactitude": round(float((pv.argmax(1) == yv).mean()), 4)})
-        print(history[-1], flush=True)
+            tot += loss.detach() * len(y)          # pas de synchronisation par pas
+        row = {"epoque": ep + 1, "perte": round(float(tot) / max(len(ltr.dataset), 1), 4)}
+        if (ep + 1) % 3 == 0 or ep == a.epochs - 1:   # aucune decision ne depend de la validation
+            pv, yv = predict(model, lva, device)
+            row["val_exactitude"] = round(float((pv.argmax(1) == yv).mean()), 4)
+        history.append(row)
+        print(row, flush=True)
 
     # point de contrôle final, pas de sélection sur la validation
     pt, yt = predict(model, lte, device)
+    assert len(yt) == len(te), (len(yt), len(te))
+    assert (yt == np.array([CLASSES.index(d) for d in te.dx])).all(), "ordre du test desaligne"
     os.makedirs(a.out, exist_ok=True)
     tag = f"{a.split}_graine{a.seed}"
     np.savez_compressed(os.path.join(a.out, f"predictions_{tag}.npz"),
@@ -146,7 +154,7 @@ if __name__ == "__main__":
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--workers", type=int, default=max(2, os.cpu_count() or 2))
     ap.add_argument("--pretrained", type=int, default=1)
     ap.add_argument("--limit", type=int, default=0)
     main(ap.parse_args())

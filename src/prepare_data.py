@@ -18,6 +18,8 @@ import io
 import json
 import os
 import random
+import shutil
+import tempfile
 import urllib.request
 import zipfile
 
@@ -38,10 +40,20 @@ def get(url, timeout=900):
         return r.read()
 
 
-def write_resized(blob, out):
+def get_to_file(url, timeout=900):
+    """Écrit la réponse dans un fichier temporaire : garder une archive de 1,3 Go
+    en mémoire puis en faire une copie pour zipfile suffit à faire tomber la VM."""
+    req = urllib.request.Request(url, headers={"User-Agent": "ham10000-prep"})
+    fd, path = tempfile.mkstemp(suffix=".zip")
+    with urllib.request.urlopen(req, timeout=timeout) as r, os.fdopen(fd, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    return path
+
+
+def write_resized(path, out):
     """Déballe une archive et écrit chaque image redimensionnée. Renvoie le nombre d'images."""
     n = 0
-    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+    with zipfile.ZipFile(path) as z:
         for m in z.namelist():
             base = os.path.basename(m)
             if not base.lower().endswith((".jpg", ".jpeg", ".png")) or base.startswith("."):
@@ -54,6 +66,7 @@ def write_resized(blob, out):
                 img = img.resize((round(w * s), round(h * s)), Image.LANCZOS)
             img.save(os.path.join(out, os.path.splitext(base)[0] + ".jpg"), quality=92)
             n += 1
+    os.remove(path)
     return n
 
 
@@ -67,7 +80,7 @@ def from_dataverse(img_dir):
         raise RuntimeError(f"archives d'images inattendues : {zips}")
     df = pd.read_csv(io.BytesIO(get(f"{DV}/access/datafile/{files[name_meta]}")),
                      sep=None, engine="python")
-    n = sum(write_resized(get(f"{DV}/access/datafile/{files[z]}"), img_dir) for z in zips)
+    n = sum(write_resized(get_to_file(f"{DV}/access/datafile/{files[z]}"), img_dir) for z in zips)
     return df, n
 
 
@@ -75,7 +88,7 @@ def from_zenodo(img_dir):
     rec = json.loads(get(ZENODO))
     urls = {f["key"]: f["links"]["self"] for f in rec["files"]}
     df = pd.read_csv(io.BytesIO(get(urls[next(k for k in urls if k.lower().endswith(".csv"))])))
-    n = write_resized(get(urls[next(k for k in urls if k.lower().endswith(".zip"))]), img_dir)
+    n = write_resized(get_to_file(urls[next(k for k in urls if k.lower().endswith(".zip"))]), img_dir)
     return df, n
 
 
@@ -162,9 +175,9 @@ def finish(out_dir, img_dir, df, source, seed, do_phash):
         assign(stratified_order(list(lesions.index), list(lesions.values), rng)))
 
     train_lesions = set(df.loc[df.split_image == "train", "lesion_id"])
-    df["contamine"] = (df.split_image == "test") & df.lesion_id.isin(train_lesions)
+    df["contamine_image"] = (df.split_image == "test") & df.lesion_id.isin(train_lesions)
 
-    cols = ["image_id", "lesion_id", "dx", "dx_type", "split_image", "split_lesion", "contamine"]
+    cols = ["image_id", "lesion_id", "dx", "dx_type", "split_image", "split_lesion", "contamine_image"]
     df[cols].to_csv(os.path.join(out_dir, "index.csv"), index=False)
 
     per_lesion = df.groupby("lesion_id").size()
@@ -182,15 +195,15 @@ def finish(out_dir, img_dir, df, source, seed, do_phash):
             s: {b: {k: int(v) for k, v in df[df["split_" + s] == b].dx.value_counts().items()}
                 for b in ("train", "valid", "test")} for s in ("image", "lesion")},
         "test_image_total": int(len(te)),
-        "test_image_contamine": int(te.contamine.sum()),
+        "test_image_contamine": int(te.contamine_image.sum()),
         "contamination_par_classe": {
             c: {"test": int((te.dx == c).sum()),
-                "contamine": int(((te.dx == c) & te.contamine).sum()),
-                "part": round(float(((te.dx == c) & te.contamine).sum() / max((te.dx == c).sum(), 1)), 4)}
+                "contamine": int(((te.dx == c) & te.contamine_image).sum()),
+                "part": round(float(((te.dx == c) & te.contamine_image).sum() / max((te.dx == c).sum(), 1)), 4)}
             for c in CLASSES},
         "contamination_par_dx_type": {
             t: {"test": int((te.dx_type == t).sum()),
-                "contamine": int(((te.dx_type == t) & te.contamine).sum())}
+                "contamine": int(((te.dx_type == t) & te.contamine_image).sum())}
             for t in sorted(df.dx_type.unique())},
     }
     stats["part_contaminee_du_test_image"] = round(
@@ -199,13 +212,16 @@ def finish(out_dir, img_dir, df, source, seed, do_phash):
     if do_phash:
         paths = [os.path.join(img_dir, i + ".jpg") for i in df.image_id]
         pairs = near_duplicates(paths, list(df.image_id))
-        sp = dict(zip(df.image_id, df.split_lesion))
         les = dict(zip(df.image_id, df.lesion_id))
-        cross = [p for p in pairs if sp[p[0]] != sp[p[1]] and les[p[0]] != les[p[1]]]
+        def crossing(col):
+            sp = dict(zip(df.image_id, df[col]))
+            return [q for q in pairs if sp[q[0]] != sp[q[1]] and les[q[0]] != les[q[1]]]
+        c_les, c_img = crossing("split_lesion"), crossing("split_image")
         stats["quasi_doublons"] = {
             "paires_sous_seuil_5_bits": len(pairs),
-            "paires_de_lesions_differentes_traversant_le_decoupage_par_lesion": len(cross),
-            "exemples": cross[:10],
+            "lesions_differentes_traversant_le_decoupage_par_lesion": len(c_les),
+            "lesions_differentes_traversant_le_decoupage_par_image": len(c_img),
+            "exemples": c_les[:10],
         }
 
     with open(os.path.join(out_dir, "stats_donnees.json"), "w", encoding="utf-8") as f:
