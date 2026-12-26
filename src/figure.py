@@ -10,9 +10,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 CLASSES = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]
-NOMS = {"akiec": "kératoses\nactiniques", "bcc": "carcinome\nbasocellulaire",
-        "bkl": "kératoses\nbénignes", "df": "dermato-\nfibrome", "mel": "mélanome",
-        "nv": "nævus", "vasc": "lésions\nvasculaires"}
+NOMS = {"akiec": "kératoses actiniques", "bcc": "carcinome basocellulaire",
+        "bkl": "kératoses bénignes", "df": "dermatofibrome", "mel": "mélanome",
+        "nv": "nævus", "vasc": "lésions vasculaires"}
+# décalages manuels, pour que les étiquettes ne se chevauchent pas
+DECAL = {"akiec": (6, 8), "bcc": (6, -14), "bkl": (6, 5), "df": (-8, -16),
+         "mel": (-10, 10), "nv": (8, 2), "vasc": (6, 5)}
 
 
 def main(a):
@@ -50,15 +53,17 @@ def main(a):
     ax[1].axhline(0, color="#999", lw=.8)
     ax[1].scatter(xs, ys, s=60, color="#c4452f", zorder=3)
     for x, y, l in zip(xs, ys, labs):
-        ax[1].annotate(NOMS[l].replace("\n", " "), (x, y), textcoords="offset points",
-                       xytext=(6, 4), fontsize=8)
+        ha = "right" if DECAL.get(l, (6, 4))[0] < 0 else "left"
+        ax[1].annotate(NOMS[l], (x, y), textcoords="offset points",
+                       xytext=DECAL.get(l, (6, 4)), fontsize=8, ha=ha)
     if len(xs) > 2:
         k = np.polyfit(xs, ys, 1)
         gx = np.linspace(min(xs), max(xs), 10)
         ax[1].plot(gx, np.polyval(k, gx), color="#2f6fa8", lw=1, ls="--",
                    label=f"pente {k[0]:.2f}, r = {np.corrcoef(xs, ys)[0, 1]:.2f}")
         ax[1].legend(fontsize=8)
-    ax[1].set_xlabel("part des images de test de la classe dont la lésion est vue à l'entraînement (%)")
+    ax[1].set_xlabel("part des images de test de la classe dont la lésion\nest vue à l'entraînement (%)")
+    ax[1].set_xlim(min(xs) - 4, max(xs) + 6)
     ax[1].set_ylabel("rappel contaminé moins\nrappel propre (points)")
     ax[1].set_title("L'inflation suit-elle le taux de duplication ?", fontsize=10)
     ax[1].grid(alpha=.3)
