@@ -111,11 +111,12 @@ def dhash(path, size=8):
 
 def near_duplicates(paths, ids, max_dist=5):
     """Paires d'images dont l'empreinte diffère d'au plus max_dist bits."""
-    h = np.array([dhash(p) for p in paths], dtype=np.uint64)
+    h = np.ascontiguousarray(np.array([dhash(p) for p in paths], dtype=np.uint64))
+    b = h.view(np.uint8).reshape(len(h), 8)
+    lut = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
     pairs = []
     for i in range(len(h)):
-        x = np.bitwise_xor(h[i + 1:], h[i])
-        d = np.array([bin(int(v)).count("1") for v in x])
+        d = lut[np.bitwise_xor(b[i + 1:], b[i])].sum(1)
         for j in np.where(d <= max_dist)[0]:
             pairs.append((ids[i], ids[i + 1 + j], int(d[j])))
     return pairs
